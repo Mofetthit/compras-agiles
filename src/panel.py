@@ -102,6 +102,15 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .resumen div{background:#fff;border:1px solid var(--borde);border-radius:8px;padding:8px 10px}
 .resumen b{display:block;font-size:15px;font-variant-numeric:tabular-nums}
 .motivos{margin:10px 0 0;padding-left:18px;color:var(--ambar);font-size:13px}
+.alertas{margin-top:6px;display:flex;flex-wrap:wrap;gap:5px}
+.al{font-size:11.5px;border-radius:5px;padding:2px 7px;background:var(--rojo-bg);color:var(--rojo);font-weight:600}
+.al.info{background:var(--azul-bg);color:var(--marca)}
+.adj{margin-top:14px;border:1px solid var(--borde);border-radius:10px;background:#fff;padding:12px 14px}
+.adj h4{margin:0 0 6px;font-size:13.5px}
+.adj p{margin:4px 0;font-size:13px}
+.adj ul{margin:4px 0 8px;padding-left:18px;font-size:13px}
+.adj .cols{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px}
+@media (max-width:760px){.adj .cols{grid-template-columns:1fr}}
 .vacio{text-align:center;color:var(--sub);padding:50px 0}
 a{color:var(--marca)}
 @media (max-width:760px){.kpis{grid-template-columns:repeat(2,1fr)}.top{grid-template-columns:1fr}.cifras{text-align:left}
@@ -165,6 +174,29 @@ function cierreTxt(o){
   return `Cierra ${o.cierre.slice(8,10)}-${o.cierre.slice(5,7)} ${o.cierre.slice(11)} · <span class="${h!=null&&h<24?'urg':''}">${r}</span>`;
 }
 
+const ALERTAS = {visita_terreno:'Visita a terreno', muestras:'Pide muestras', boleta_garantia:'Boleta de garantía',
+  experiencia_previa:'Exige experiencia', instalacion_o_capacitacion:'Instalación / capacitación', marca_especifica:'Marca específica'};
+function alertasHtml(o){
+  const a = o.adjuntos && o.adjuntos.analisis && o.adjuntos.analisis.alertas; if(!a) return '';
+  const xs = Object.entries(ALERTAS).filter(([k]) => a[k]).map(([,l]) => `<span class="al">${l}</span>`);
+  (a.certificaciones||[]).forEach(c => xs.push(`<span class="al">${esc(c)}</span>`));
+  return xs.length ? `<div class="alertas">${xs.join('')}</div>` : '';
+}
+function lista(t, xs){ return (xs && xs.length) ? `<h4>${t}</h4><ul>${xs.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>` : ''; }
+function adjuntosHtml(o){
+  const ad = o.adjuntos; if(!ad || !(ad.archivos||[]).length && !ad.analisis) return '';
+  const arch = (ad.archivos||[]).map(esc).join(' · ');
+  const a = ad.analisis;
+  if(!a) return `<div class="adj"><h4>Adjuntos</h4><p class="small">${arch || 'Sin adjuntos'} — <a href="${esc(o.ficha)}" target="_blank" rel="noopener">ver en la ficha</a>. Aún sin análisis.</p></div>`;
+  const dato = (l, v) => v ? `<p><b>${l}:</b> ${esc(v)}</p>` : '';
+  return `<div class="adj"><h4>Informe de adjuntos (IA)</h4>
+    <p>${esc(a.resumen)}</p>
+    <div class="cols">${dato('Plazo de entrega', a.plazo_entrega)}${dato('Lugar de entrega', a.lugar_entrega)}${dato('Garantía', a.garantia)}${dato('Cómo evalúan', a.criterios_evaluacion)}</div>
+    ${lista('Requisitos técnicos', a.requisitos_tecnicos)}${lista('Documentos a presentar', a.documentos_a_presentar)}
+    ${(a.riesgos||[]).length ? `<h4 style="color:var(--rojo)">Riesgos</h4><ul>${a.riesgos.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    <p class="small">Archivos: ${arch} — <a href="${esc(o.ficha)}" target="_blank" rel="noopener">ver en la ficha</a>. Resumen automático: confirma en el documento original antes de ofertar.</p></div>`;
+}
+
 function card(o, i){
   const c = o.cot;
   const pres = c.presupuesto;
@@ -192,6 +224,8 @@ function card(o, i){
       <div class="nombre">${esc(o.nombre)}</div>
       <div class="org">${esc(o.organismo)}${o.nombre_region?' · '+esc(o.nombre_region):''}${o.ofertas_recibidas!=null?' · '+o.ofertas_recibidas+' oferta(s) recibidas':''}</div>
       <div class="cierre">${cierreTxt(o)}</div>
+      ${alertasHtml(o)}
+      ${(o.adjuntos && (o.adjuntos.archivos||[]).length) ? `<div class="small" style="margin-top:4px">📎 ${o.adjuntos.archivos.length} adjunto(s)${o.adjuntos.analisis?' · informe IA listo':''}${o.productos_desde_adjunto?' · productos tomados del adjunto':''}</div>` : ''}
     </div>
     <div class="cifras">
       <div class="small">Tu oferta (con IVA)</div>
@@ -221,6 +255,7 @@ function card(o, i){
     </div>
     ${c.motivos.length ? `<ul class="motivos">${c.motivos.map(m=>`<li>${esc(m)}</li>`).join('')}</ul>` : ''}
     ${o.direccion_entrega ? `<p class="small">Entrega: ${esc(o.direccion_entrega)}</p>` : ''}
+    ${adjuntosHtml(o)}
   </div>
 </article>`;
 }
@@ -230,7 +265,7 @@ function render(){
   const reg = document.getElementById('region').value;
   const orden = document.getElementById('orden').value;
   let xs = OPS.map((o,i)=>[o,i]).filter(([o]) => (!filtroEstado || o.cot.estado===filtroEstado) && (!reg || String(o.region)===reg));
-  if(q) xs = xs.filter(([o]) => JSON.stringify([o.codigo,o.nombre,o.organismo,o.cot.lineas.map(l=>l.nombre_solicitado+' '+l.descripcion_solicitada)]).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').includes(q));
+  if(q) xs = xs.filter(([o]) => JSON.stringify([o.codigo,o.nombre,o.organismo,o.cot.lineas.map(l=>l.nombre_solicitado+' '+l.descripcion_solicitada),o.adjuntos&&o.adjuntos.analisis&&o.adjuntos.analisis.resumen]).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').includes(q));
   const prio = {lista:0, verificar:1, revisar:2, no_conviene:3};
   xs.sort(([a],[b]) => orden==='utilidad' ? b.cot.utilidad-a.cot.utilidad : orden==='total' ? b.cot.total-a.cot.total
     : (prio[a.cot.estado]-prio[b.cot.estado]) || ((a.horas_restantes??1e9)-(b.horas_restantes??1e9)));

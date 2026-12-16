@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from compra_agil import (ClienteCompraAgil, CuotaAgotada, ahora_chile, coincidencias,  # noqa: E402
                          contiene_palabra, ficha_url, iso_chile, parse_fecha, texto_busqueda)
+from adjuntos import procesar_adjuntos, productos_desde_informe  # noqa: E402
 from cotizador import Linea, calcular  # noqa: E402
 from panel import construir_panel  # noqa: E402
 from pdf_cotizacion import generar_pdf  # noqa: E402
@@ -171,9 +172,15 @@ def buscar_oportunidades(cliente, cfg: dict) -> tuple[list[dict], list[str]]:
     return detalles, avisos
 
 
-def procesar(op: dict, buscador: BuscadorPrecios, cfg: dict) -> dict:
+def procesar(op: dict, buscador: BuscadorPrecios, cfg: dict, info_adj: dict | None = None) -> dict:
     lineas = []
     productos = op.get("productos_solicitados") or []
+    desde_adj = productos_desde_informe(info_adj)
+    # Si la API no trae el desglose (o trae un solo ítem genérico) y el adjunto sí,
+    # se cotiza con los productos y cantidades del adjunto.
+    usa_adjunto = bool(desde_adj) and (not productos or (len(productos) == 1 and len(desde_adj) >= 2))
+    if usa_adjunto:
+        productos = desde_adj
     if not productos:  # sin desglose: se cotiza el nombre de la compra como 1 ítem
         productos = [{"codigo_producto": "", "nombre": op.get("nombre", ""),
                       "descripcion": op.get("descripcion", ""), "cantidad": 1, "unidad_medida": "UN"}]
@@ -210,6 +217,8 @@ def procesar(op: dict, buscador: BuscadorPrecios, cfg: dict) -> dict:
         "ficha": ficha_url(op),
         "palabras": op.get("_palabras", []),
         "cot": cot,
+        "adjuntos": info_adj or None,
+        "productos_desde_adjunto": usa_adjunto,
         "pdf_nombre": None,
         "pdf_b64": None,
     }
@@ -239,10 +248,16 @@ def main() -> int:
         buscador = BuscadorPrecios(cfg["precios"], iva)
 
     ops, avisos = buscar_oportunidades(cliente, cfg)
+    if args.demo:
+        from demo import informes_demo
+        informes = informes_demo()
+    else:
+        informes, avisos_adj = procesar_adjuntos(ops, cfg, RAIZ)
+        avisos += avisos_adj
     registros = []
     for op in ops:
         try:
-            registros.append(procesar(op, buscador, cfg))
+            registros.append(procesar(op, buscador, cfg, informes.get(op["codigo"])))
         except Exception as e:  # noqa: BLE001
             log.exception("Error cotizando %s: %s", op.get("codigo"), e)
 

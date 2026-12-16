@@ -104,3 +104,41 @@ class BuscadorDemo(BuscadorPrecios):
                                          "url": "https://www.solotodo.cl/search?search=" + consulta.replace(" ", "+")}))
         scored.sort(key=lambda x: -x[0])
         return [s[1] for s in scored[:5]]
+
+
+def informes_demo() -> dict:
+    """Informes de adjuntos de ejemplo (como los que devuelve la IA)."""
+    base_alertas = {"visita_terreno": False, "muestras": False, "boleta_garantia": False, "certificaciones": [],
+                    "experiencia_previa": False, "instalacion_o_capacitacion": False, "marca_especifica": False}
+    return {
+        "2741-118-COT26": {"archivos": ["Especificaciones_toner.pdf"], "analisis": {
+            "resumen": "Tóner original HP para las impresoras del edificio consistorial. Exigen productos originales "
+                       "con sello y entrega en bodega municipal en 5 días hábiles.",
+            "productos": [{"nombre": "Tóner HP 105A", "descripcion": "Original W1105A", "cantidad": 10, "unidad": "UN"},
+                          {"nombre": "Tóner HP 58A", "descripcion": "Original CF258A", "cantidad": 3, "unidad": "UN"}],
+            "requisitos_tecnicos": ["Solo cartuchos originales HP, no alternativos ni remanufacturados"],
+            "documentos_a_presentar": ["Cotización firmada", "Ficha técnica de los productos"],
+            "plazo_entrega": "5 días hábiles", "lugar_entrega": "Bodega municipal, Constitución 276, Illapel",
+            "garantia": "Cambio inmediato ante falla de fábrica",
+            "alertas": {**base_alertas, "marca_especifica": True},
+            "criterios_evaluacion": "Menor precio", "riesgos": ["Multa de 1% diario por atraso en la entrega"]}},
+        "3312-77-COT26": {"archivos": ["TDR_difusion_radial.docx"], "analisis": {
+            "resumen": "Difusión radial de una campaña de reciclaje: 3 frases diarias de 30 segundos durante 20 días "
+                       "en radio con cobertura comunal. Piden certificado de emisión al final.",
+            "productos": [{"nombre": "Spot radial 30 segundos", "descripcion": "3 frases diarias, 20 días",
+                           "cantidad": 60, "unidad": "UN"}],
+            "requisitos_tecnicos": ["Cobertura en toda la comuna de Salamanca", "Horario entre 7:00 y 20:00"],
+            "documentos_a_presentar": ["Certificado de cobertura de la radio", "Pauta de emisión propuesta"],
+            "plazo_entrega": "Inicio dentro de 3 días desde la OC", "lugar_entrega": "",
+            "garantia": "", "alertas": {**base_alertas, "certificaciones": ["Certificado de emisión firmado"],
+                                        "experiencia_previa": True},
+            "criterios_evaluacion": "Precio 70%, cobertura 30%",
+            "riesgos": ["Exigen experiencia previa con municipios: adjuntar órdenes de compra anteriores"]}},
+        "5520-91-COT26": {"archivos": ["Bases_laboratorio.pdf"], "analisis": {
+            "resumen": "Mouse y teclados USB para laboratorio de computación. Requieren instalación y prueba en el liceo.",
+            "productos": [], "requisitos_tecnicos": ["Teclado con distribución en español (ñ)"],
+            "documentos_a_presentar": ["Cotización"], "plazo_entrega": "10 días corridos",
+            "lugar_entrega": "Liceo Bicentenario de Ovalle", "garantia": "6 meses",
+            "alertas": {**base_alertas, "visita_terreno": True, "instalacion_o_capacitacion": True},
+            "criterios_evaluacion": "", "riesgos": ["Visita a terreno obligatoria el día antes del cierre"]}},
+    }
