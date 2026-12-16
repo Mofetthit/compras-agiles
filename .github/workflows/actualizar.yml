@@ -34,7 +34,18 @@ jobs:
           cache: pip
 
       - name: Instalar dependencias
-        run: pip install -r requirements.txt
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y -qq antiword >/dev/null || true
+
+      # Informes de adjuntos ya analizados (cada compra se analiza una sola vez).
+      - name: Restaurar informes de adjuntos
+        uses: actions/cache/restore@v4
+        with:
+          path: data/cache_adjuntos
+          key: adjuntos-${{ github.run_id }}
+          restore-keys: adjuntos-
 
       - name: Verificar cálculos
         run: python -m pytest -q tests
@@ -43,6 +54,7 @@ jobs:
         env:
           MP_TICKET: ${{ secrets.MP_TICKET }}
           PANEL_GH_TOKEN: ${{ secrets.PANEL_GH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           if [ -z "$MP_TICKET" ]; then
             echo "::warning::Falta el secreto MP_TICKET: se publica el panel con datos de ejemplo."
@@ -50,6 +62,13 @@ jobs:
           else
             python src/main.py --salida site
           fi
+
+      - name: Guardar informes de adjuntos
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/cache_adjuntos
+          key: adjuntos-${{ github.run_id }}
 
       - name: Proteger el panel con clave
         env:
