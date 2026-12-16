@@ -187,7 +187,11 @@ function adjuntosHtml(o){
   const ad = o.adjuntos; if(!ad || !(ad.archivos||[]).length && !ad.analisis) return '';
   const arch = (ad.archivos||[]).map(esc).join(' · ');
   const a = ad.analisis;
-  if(!a) return `<div class="adj"><h4>Adjuntos</h4><p class="small">${arch || 'Sin adjuntos'} — <a href="${esc(o.ficha)}" target="_blank" rel="noopener">ver en la ficha</a>. Aún sin análisis.</p></div>`;
+  if(!a){
+    const est = ad.estado === 'esperando_descarga' ? 'Esperando que el programa de tu PC descargue los archivos.'
+      : ad.estado === 'sin_archivos' ? 'No se pudieron descargar los archivos.' : 'Aún sin análisis.';
+    return `<div class="adj"><h4>Adjuntos</h4><p class="small">${arch || 'Sin adjuntos'} — <a href="${esc(o.ficha)}" target="_blank" rel="noopener">ver en la ficha</a>. ${est}</p></div>`;
+  }
   const dato = (l, v) => v ? `<p><b>${l}:</b> ${esc(v)}</p>` : '';
   return `<div class="adj"><h4>Informe de adjuntos (IA)</h4>
     <p>${esc(a.resumen)}</p>

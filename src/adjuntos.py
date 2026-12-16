@@ -1,7 +1,7 @@
 """Descarga y análisis con IA de los adjuntos de cada Compra Ágil.
 
-1. Descarga: abre la ficha pública (buscador.mercadopublico.cl/ficha?code=...)
-   en un navegador automático y hace clic en cada adjunto, como una persona.
+1. Descarga: la hace el agente del PC de Mauricio (la ficha web bloquea a GitHub)
+   y deja los archivos en la rama "datos" del repositorio.
 2. Lectura: los PDF e imágenes se envían tal cual a Claude (lee también
    escaneados); Word y Excel se convierten a texto.
 3. Análisis: Claude Haiku devuelve un informe estructurado (resumen, qué piden,
@@ -117,155 +117,40 @@ class Cache:
 # Descarga con navegador automático
 # ---------------------------------------------------------------------------
 
-LISTAR_URL = "https://servicios-compra-agil.mercadopublico.cl/v1/adjuntos-compra-agil/listar/{codigo}"
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-      "Chrome/131.0.0.0 Safari/537.36")
-
-TIPOS_ARCHIVO = ("application/pdf", "application/msword", "application/vnd.openxmlformats",
-                 "application/vnd.ms-excel", "application/octet-stream", "image/", "text/csv")
-
-
 def _nombre_seguro(nombre: str) -> str:
     return re.sub(r"[^\w.\- ]", "_", nombre or "adjunto")[:120]
 
 
-def _parece_archivo(datos: bytes) -> bool:
-    """Descarta páginas HTML que se cuelan como 'descarga'."""
-    if not datos or len(datos) < 8:
-        return False
-    cabeza = datos[:512].lstrip().lower()
-    return not (cabeza.startswith(b"<!doctype") or cabeza.startswith(b"<html"))
+# ---------------------------------------------------------------------------
+# Rama "datos": intercambio con el agente del computador de Mauricio
+# ---------------------------------------------------------------------------
+# La ficha web de Mercado Público bloquea a los servidores de GitHub, así que los
+# adjuntos los descarga un agente en el PC de Mauricio (agente/agente_adjuntos.py),
+# abriendo la ficha en su Chrome como lo haría él. El intercambio es por la rama
+# "datos" del repositorio:
+#   pendientes.json                    <- lo escribe este workflow
+#   adjuntos/{codigo}/<archivos>       <- los sube el agente
+#   adjuntos/{codigo}/_listo.json      <- marca que el agente terminó esa compra
+
+def carpeta_compra(datos_dir: str, codigo: str) -> Path:
+    return Path(datos_dir) / "adjuntos" / _nombre_seguro(codigo)
 
 
-def descargar(codigos: list[str], destino: str, timeout_ficha: int = 90,
-              ficha_url: str = FICHA_URL, executable_path: str | None = None,
-              listar_url: str | None = LISTAR_URL) -> dict[str, list[Path]]:
-    """Abre la ficha de cada compra y descarga sus adjuntos haciendo clic en ellos.
+def archivos_descargados(datos_dir: str, codigo: str) -> list[Path] | None:
+    """Archivos que subió el agente; None si todavía no procesa esa compra."""
+    c = carpeta_compra(datos_dir, codigo)
+    if not (c / "_listo.json").exists():
+        return None
+    return sorted(p for p in c.iterdir()
+                  if p.is_file() and not p.name.startswith("_") and p.suffix.lower() in EXT_OK
+                  and 0 < p.stat().st_size <= MAX_BYTES_ARCHIVO)
 
-    Los enlaces de la ficha no tienen dirección directa: al hacer clic la página
-    pide el archivo y lo entrega como descarga (o lo abre en otra pestaña). Se
-    capturan ambas formas.
-    """
-    from playwright.sync_api import sync_playwright
 
-    resultado: dict[str, list[Path]] = {}
-    if not codigos:
-        return resultado
-    patron = re.compile(r"\.(pdf|docx?|xlsx?|csv|txt|png|jpe?g)\s*$", re.I)
-    with sync_playwright() as pw:
-        kw = {"executable_path": executable_path} if executable_path else {}
-        browser = pw.chromium.launch(**kw)
-        ctx = browser.new_context(accept_downloads=True, locale="es-CL", user_agent=UA,
-                                  viewport={"width": 1366, "height": 900},
-                                  extra_http_headers={"Accept-Language": "es-CL,es;q=0.9"})
-        descargas, respuestas = [], []
-
-        def on_resp(resp):
-            try:
-                ct = (resp.headers.get("content-type") or "").lower()
-                cd = resp.headers.get("content-disposition") or ""
-                if resp.url.startswith("http") and resp.ok and (any(ct.startswith(t) for t in TIPOS_ARCHIVO) or "attachment" in cd.lower()) \
-                        and "javascript" not in ct and "json" not in ct:
-                    respuestas.append(resp)
-            except Exception:  # noqa: BLE001
-                pass
-
-        ctx.on("response", on_resp)  # incluye las pestañas nuevas que abra un clic
-        ctx.on("page", lambda p: p.on("download", lambda d: descargas.append(d)))
-        page = ctx.new_page()
-        for codigo in codigos:
-            carpeta = Path(destino) / _nombre_seguro(codigo)
-            carpeta.mkdir(parents=True, exist_ok=True)
-            archivos: list[Path] = []
-            try:
-                # 1) Lista pública de adjuntos (la misma que consulta la ficha).
-                nombres: list[str] | None = None
-                if listar_url:
-                    try:
-                        r = ctx.request.get(listar_url.format(codigo=codigo), timeout=60_000)
-                        if r.ok:
-                            files = ((r.json() or {}).get("payload") or {}).get("files") or []
-                            nombres = [f.get("nombreArchivo", "") for f in files if f.get("nombreArchivo")]
-                    except Exception as e:  # noqa: BLE001
-                        log.info("Lista de adjuntos no disponible para %s: %s", codigo, str(e)[:80])
-                if nombres == []:
-                    log.info("Compra %s sin adjuntos.", codigo)
-                    resultado[codigo] = []
-                    continue
-                # 2) Abrir la ficha y ubicar cada adjunto por su nombre (o por extensión).
-                page.goto(ficha_url.format(codigo=codigo), timeout=timeout_ficha * 1000,
-                          wait_until="domcontentloaded")
-                if nombres:
-                    objetivos = [page.get_by_text(n, exact=True).first for n in nombres[:MAX_ARCHIVOS]]
-                    listo = lambda: objetivos[0].count() > 0  # noqa: E731
-                else:
-                    enlaces = page.locator("a, button, [role=link]").filter(has_text=patron)
-                    listo = lambda: enlaces.count() > 0  # noqa: E731
-                limite = time.time() + timeout_ficha
-                while not listo() and time.time() < limite:
-                    page.wait_for_timeout(1000)
-                if not nombres:
-                    objetivos = [enlaces.nth(i) for i in range(min(enlaces.count(), MAX_ARCHIVOS))]
-                if not listo():
-                    texto = ""
-                    try:
-                        texto = page.inner_text("body")[:160].replace("\n", " ")
-                    except Exception:  # noqa: BLE001
-                        pass
-                    log.warning("Ficha %s: no aparecieron los adjuntos (%s esperados). Título: %r · Texto: %r",
-                                codigo, len(nombres or []), page.title(), texto)
-                    resultado[codigo] = []
-                    continue
-                for objetivo in objetivos:
-                    if objetivo.count() == 0:
-                        continue
-                    nombre_link = _nombre_seguro(objetivo.inner_text().strip())
-                    descargas.clear()
-                    respuestas.clear()
-                    try:
-                        objetivo.click()
-                    except Exception as e:  # noqa: BLE001
-                        log.warning("Clic falló en adjunto de %s: %s", codigo, str(e)[:80])
-                        continue
-                    fin = time.time() + 45
-                    while not descargas and not respuestas and time.time() < fin:
-                        page.wait_for_timeout(500)
-                    ruta = carpeta / nombre_link
-                    try:
-                        if descargas:
-                            d = descargas[0]
-                            ruta = carpeta / _nombre_seguro(d.suggested_filename or nombre_link)
-                            d.save_as(ruta)
-                        elif respuestas:
-                            resp = respuestas[0]
-                            try:
-                                datos = resp.body()
-                            except Exception:  # noqa: BLE001
-                                datos = b""
-                            if not _parece_archivo(datos):
-                                # El visor de PDF del navegador reemplaza el contenido: pedirlo de nuevo.
-                                datos = ctx.request.get(resp.url, timeout=60_000).body()
-                            if not _parece_archivo(datos):
-                                log.warning("El adjunto %s de %s no es un archivo válido.", nombre_link, codigo)
-                                continue
-                            ruta.write_bytes(datos)
-                        else:
-                            log.warning("El adjunto %s de %s no se descargó.", nombre_link, codigo)
-                            continue
-                    except Exception as e:  # noqa: BLE001
-                        log.warning("No se pudo guardar %s: %s", nombre_link, str(e)[:80])
-                        continue
-                    if ruta.suffix.lower() in EXT_OK and 0 < ruta.stat().st_size <= MAX_BYTES_ARCHIVO:
-                        archivos.append(ruta)
-                    # Cerrar pestañas extra que haya abierto el clic.
-                    for p in ctx.pages:
-                        if p is not page:
-                            p.close()
-            except Exception as e:  # noqa: BLE001
-                log.warning("No se pudo abrir la ficha de %s: %s", codigo, str(e)[:100])
-            resultado[codigo] = archivos
-        browser.close()
-    return resultado
+def escribir_pendientes(datos_dir: str, pendientes: list[dict]) -> None:
+    Path(datos_dir).mkdir(parents=True, exist_ok=True)
+    (Path(datos_dir) / "pendientes.json").write_text(
+        json.dumps({"generado": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "compras": pendientes},
+                   ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -372,64 +257,72 @@ class Analizador:
 # ---------------------------------------------------------------------------
 
 def procesar_adjuntos(ops: list[dict], cfg: dict, raiz: str) -> tuple[dict[str, dict], list[str]]:
-    """Devuelve codigo -> informe (o {'archivos': [...]} sin análisis) y avisos."""
+    """Devuelve codigo -> informe (o {'archivos': [...]} sin análisis) y avisos.
+    Además escribe pendientes.json para el agente del PC."""
     acfg = cfg.get("adjuntos") or {}
     avisos: list[str] = []
     if not acfg.get("activo", True):
         return {}, avisos
     cache = Cache(os.path.join(raiz, acfg.get("carpeta_cache", "data/cache_adjuntos")))
     cache.limpiar(acfg.get("dias_cache", 30))
+    datos_dir = os.environ.get("DATOS_DIR") or os.path.join(raiz, "datos")
+    hay_key = bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
 
     informes: dict[str, dict] = {}
-    pendientes = []
+    por_analizar: list[tuple[dict, list[Path]]] = []
+    pendientes: list[dict] = []
     for op in ops:
-        docs = op.get("documentos") or []
-        nombres = [d.get("nombre", "") for d in docs if isinstance(d, dict)]
-        en_cache = cache.get(op["codigo"])
-        if en_cache and (en_cache.get("analisis") or not os.environ.get("ANTHROPIC_API_KEY")):
-            informes[op["codigo"]] = en_cache
+        codigo = op["codigo"]
+        nombres = [d.get("nombre", "") for d in (op.get("documentos") or []) if isinstance(d, dict)]
+        if not nombres and (op.get("productos_solicitados") or []):
+            continue  # sin adjuntos informados y con productos: nada que revisar
+        en_cache = cache.get(codigo)
+        if en_cache and (en_cache.get("analisis") or not hay_key):
+            informes[codigo] = en_cache
             continue
-        if nombres or not (op.get("productos_solicitados") or []):
-            pendientes.append((op, nombres))
-        elif nombres:
-            informes[op["codigo"]] = {"archivos": nombres}
+        archivos = archivos_descargados(datos_dir, codigo)
+        if archivos is None:
+            pendientes.append({"codigo": codigo, "nombre": op.get("nombre", ""),
+                               "ficha": FICHA_URL.format(codigo=codigo), "archivos": nombres})
+            informes[codigo] = {"archivos": nombres, "analisis": None, "estado": "esperando_descarga"}
+        elif not archivos:
+            info = {"archivos": nombres, "analisis": None, "estado": "sin_archivos"}
+            cache.put(codigo, info)
+            informes[codigo] = info
+        else:
+            por_analizar.append((op, archivos))
+
+    escribir_pendientes(datos_dir, pendientes)
+    if pendientes:
+        log.info("Adjuntos: %d compras esperan que el agente del PC descargue sus archivos.", len(pendientes))
 
     maximo = acfg.get("max_analisis_por_ejecucion", 25)
-    if len(pendientes) > maximo:
-        avisos.append(f"Quedaron {len(pendientes) - maximo} compras con adjuntos por analizar; "
+    if len(por_analizar) > maximo:
+        avisos.append(f"Quedaron {len(por_analizar) - maximo} compras con adjuntos por analizar; "
                       "se revisan en la próxima ejecución.")
-        pendientes = pendientes[:maximo]
-    if not pendientes:
+        for op, archivos in por_analizar[maximo:]:
+            informes[op["codigo"]] = {"archivos": [a.name for a in archivos], "analisis": None}
+        por_analizar = por_analizar[:maximo]
+    if not por_analizar:
         return informes, avisos
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    analizador = Analizador(api_key) if api_key else None
+    analizador = Analizador(os.environ["ANTHROPIC_API_KEY"].strip()) if hay_key else None
     if not analizador:
         avisos.append("Falta el secreto ANTHROPIC_API_KEY: los adjuntos se listan pero no se analizan.")
-
-    destino = os.path.join(raiz, "data", "descargas")
-    try:
-        descargados = descargar([op["codigo"] for op, _ in pendientes], destino)
-    except Exception as e:  # noqa: BLE001
-        log.warning("Descarga de adjuntos no disponible: %s", str(e)[:150])
-        avisos.append("No se pudieron descargar los adjuntos en esta ejecución.")
-        descargados = {}
-
-    for op, nombres in pendientes:
-        archivos = descargados.get(op["codigo"], [])
-        info = {"archivos": [a.name for a in archivos] or nombres, "analisis": None}
-        if analizador and archivos:
+    for op, archivos in por_analizar:
+        info = {"archivos": [a.name for a in archivos], "analisis": None}
+        if analizador:
             try:
                 info["analisis"] = analizador.analizar(op, archivos)
             except Exception as e:  # noqa: BLE001
                 log.warning("Análisis IA falló para %s: %s", op["codigo"], str(e)[:150])
-        if info["analisis"] or not analizador or not archivos:
+        if info["analisis"] or not analizador:
             cache.put(op["codigo"], info)
         informes[op["codigo"]] = info
 
     if analizador:
         log.info("Adjuntos analizados: %d compras · tokens %d/%d · costo aprox. US$%.4f",
-                 sum(1 for op, _ in pendientes if (informes.get(op["codigo"]) or {}).get("analisis")),
+                 sum(1 for op, _ in por_analizar if (informes.get(op["codigo"]) or {}).get("analisis")),
                  analizador.tokens_in, analizador.tokens_out, analizador.costo_usd())
     return informes, avisos
 
