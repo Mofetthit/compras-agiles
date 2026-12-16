@@ -58,6 +58,12 @@ busqueda:
     - publicidad radial
     - difusión radial
     - producción audiovisual
+    - producción de eventos
+    - instalación eléctrica
+    - instalación de equipos
+    - desarrollo web
+    - desarrollo de sistemas
+    - aplicación móvil
   # Si el nombre o los productos contienen alguna de estas, se descarta.
   palabras_excluidas:
     - arriendo de vehículo
