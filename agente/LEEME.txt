@@ -1,0 +1,38 @@
+AGENTE DE ADJUNTOS - COMPRAS AGILES MFT
+=======================================
+
+Que hace
+--------
+Cada 30 minutos revisa en GitHub que Compras Agiles tienen adjuntos sin
+descargar, abre su ficha en Google Chrome (el de este computador) y descarga
+los adjuntos con clic, como lo harias tu. Luego los sube al repositorio y,
+en la siguiente actualizacion del panel, la IA los analiza.
+
+Se necesita porque la pagina de Mercado Publico bloquea a los servidores de
+GitHub, pero no a tu conexion.
+
+Requisitos
+----------
+- Windows con Google Chrome instalado.
+- Python 3 (https://www.python.org/downloads/, marcar "Add python.exe to PATH").
+- Una llave de GitHub con permiso "Contents: Read and write" solo para el
+  repositorio compras-agiles (distinta de la del boton del panel).
+
+Instalacion
+-----------
+1. Copia esta carpeta "agente" a tu computador (por ejemplo C:\ComprasAgiles\agente).
+2. Doble clic en instalar.bat.
+3. Cuando se abra agente.ini, pega tu llave en la linea "token =" y guarda.
+4. Listo: queda programado cada 30 minutos (Programador de tareas de Windows,
+   tarea "Compras Agiles - Adjuntos"). Solo funciona con el computador encendido
+   y tu sesion iniciada.
+
+Revisar que funciona
+--------------------
+- Abre agente.log: cada pasada dice cuantas compras descargo.
+- Para ver Chrome trabajando, pon "mostrar_navegador = true" en agente.ini.
+
+Desinstalar
+-----------
+En una consola: schtasks /Delete /TN "Compras Agiles - Adjuntos" /F
+y borra la carpeta.

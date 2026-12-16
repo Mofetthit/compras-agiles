@@ -1,0 +1,10 @@
+[agente]
+; Repositorio de GitHub del sistema
+repositorio = Mofetthit/compras-agiles
+; Llave de GitHub con permiso "Contents: Read and write" SOLO para el repositorio compras-agiles.
+; Pégala aquí (empieza con github_pat_). Este archivo queda solo en tu computador.
+token = PEGA_AQUI_TU_LLAVE
+; Cuántas compras revisar por pasada
+max_compras_por_vez = 15
+; true para ver la ventana de Chrome mientras trabaja (útil para revisar)
+mostrar_navegador = false
