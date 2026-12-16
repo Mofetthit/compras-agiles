@@ -117,6 +117,10 @@ class Cache:
 # Descarga con navegador automático
 # ---------------------------------------------------------------------------
 
+LISTAR_URL = "https://servicios-compra-agil.mercadopublico.cl/v1/adjuntos-compra-agil/listar/{codigo}"
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+      "Chrome/131.0.0.0 Safari/537.36")
+
 TIPOS_ARCHIVO = ("application/pdf", "application/msword", "application/vnd.openxmlformats",
                  "application/vnd.ms-excel", "application/octet-stream", "image/", "text/csv")
 
@@ -134,7 +138,8 @@ def _parece_archivo(datos: bytes) -> bool:
 
 
 def descargar(codigos: list[str], destino: str, timeout_ficha: int = 90,
-              ficha_url: str = FICHA_URL, executable_path: str | None = None) -> dict[str, list[Path]]:
+              ficha_url: str = FICHA_URL, executable_path: str | None = None,
+              listar_url: str | None = LISTAR_URL) -> dict[str, list[Path]]:
     """Abre la ficha de cada compra y descarga sus adjuntos haciendo clic en ellos.
 
     Los enlaces de la ficha no tienen dirección directa: al hacer clic la página
@@ -150,7 +155,9 @@ def descargar(codigos: list[str], destino: str, timeout_ficha: int = 90,
     with sync_playwright() as pw:
         kw = {"executable_path": executable_path} if executable_path else {}
         browser = pw.chromium.launch(**kw)
-        ctx = browser.new_context(accept_downloads=True, locale="es-CL")
+        ctx = browser.new_context(accept_downloads=True, locale="es-CL", user_agent=UA,
+                                  viewport={"width": 1366, "height": 900},
+                                  extra_http_headers={"Accept-Language": "es-CL,es;q=0.9"})
         descargas, respuestas = [], []
 
         def on_resp(resp):
@@ -171,20 +178,52 @@ def descargar(codigos: list[str], destino: str, timeout_ficha: int = 90,
             carpeta.mkdir(parents=True, exist_ok=True)
             archivos: list[Path] = []
             try:
-                page.goto(ficha_url.format(codigo=codigo), timeout=timeout_ficha * 1000)
-                enlaces = page.locator("a, button, [role=link]").filter(has_text=patron)
+                # 1) Lista pública de adjuntos (la misma que consulta la ficha).
+                nombres: list[str] | None = None
+                if listar_url:
+                    try:
+                        r = ctx.request.get(listar_url.format(codigo=codigo), timeout=60_000)
+                        if r.ok:
+                            files = ((r.json() or {}).get("payload") or {}).get("files") or []
+                            nombres = [f.get("nombreArchivo", "") for f in files if f.get("nombreArchivo")]
+                    except Exception as e:  # noqa: BLE001
+                        log.info("Lista de adjuntos no disponible para %s: %s", codigo, str(e)[:80])
+                if nombres == []:
+                    log.info("Compra %s sin adjuntos.", codigo)
+                    resultado[codigo] = []
+                    continue
+                # 2) Abrir la ficha y ubicar cada adjunto por su nombre (o por extensión).
+                page.goto(ficha_url.format(codigo=codigo), timeout=timeout_ficha * 1000,
+                          wait_until="domcontentloaded")
+                if nombres:
+                    objetivos = [page.get_by_text(n, exact=True).first for n in nombres[:MAX_ARCHIVOS]]
+                    listo = lambda: objetivos[0].count() > 0  # noqa: E731
+                else:
+                    enlaces = page.locator("a, button, [role=link]").filter(has_text=patron)
+                    listo = lambda: enlaces.count() > 0  # noqa: E731
                 limite = time.time() + timeout_ficha
-                while enlaces.count() == 0 and time.time() < limite:
+                while not listo() and time.time() < limite:
                     page.wait_for_timeout(1000)
-                n = min(enlaces.count(), MAX_ARCHIVOS)
-                if n == 0:
-                    log.info("Ficha %s sin adjuntos visibles.", codigo)
-                for i in range(n):
-                    nombre_link = _nombre_seguro(enlaces.nth(i).inner_text().strip())
+                if not nombres:
+                    objetivos = [enlaces.nth(i) for i in range(min(enlaces.count(), MAX_ARCHIVOS))]
+                if not listo():
+                    texto = ""
+                    try:
+                        texto = page.inner_text("body")[:160].replace("\n", " ")
+                    except Exception:  # noqa: BLE001
+                        pass
+                    log.warning("Ficha %s: no aparecieron los adjuntos (%s esperados). Título: %r · Texto: %r",
+                                codigo, len(nombres or []), page.title(), texto)
+                    resultado[codigo] = []
+                    continue
+                for objetivo in objetivos:
+                    if objetivo.count() == 0:
+                        continue
+                    nombre_link = _nombre_seguro(objetivo.inner_text().strip())
                     descargas.clear()
                     respuestas.clear()
                     try:
-                        enlaces.nth(i).click()
+                        objetivo.click()
                     except Exception as e:  # noqa: BLE001
                         log.warning("Clic falló en adjunto de %s: %s", codigo, str(e)[:80])
                         continue
