@@ -1,0 +1,156 @@
+# =====================================================================
+#  CONFIGURACIÓN — Sistema de Compras Ágiles MFT INVERSIONES SPA
+#  Edita este archivo directamente en GitHub (ícono del lápiz) y guarda.
+#  La próxima ejecución automática ya usa los cambios.
+#  NO pongas aquí el ticket de la API ni la clave del panel:
+#  esos van en "Settings > Secrets" del repositorio (ver README).
+# =====================================================================
+
+empresa:
+  razon_social: "MFT INVERSIONES SPA"
+  rut: "76.914.946-5"
+  giro: "Venta de insumos y servicios informáticos, publicidad y producción"
+  direccion: "Completar dirección, Illapel"
+  telefono: "+56 9 0000 0000"
+  email: "contacto@ontrends.cl"
+  web: "ontrends.cl"
+  firmante: "Mauricio"
+  cargo_firmante: "Representante Legal"
+  # Logo opcional: sube un PNG a assets/logo.png y queda en el membrete.
+  logo: "assets/logo.png"
+  color_marca: "#1F4E79"
+
+busqueda:
+  # Palabras que el sistema busca en Compras Ágiles publicadas.
+  palabras_clave:
+    - impresora
+    - impresoras
+    - tinta
+    - tintas
+    - toner
+    - tóner
+    - cartucho
+    - cartuchos
+    - repuesto computacional
+    - computador
+    - computadores
+    - notebook
+    - pc
+    - monitor
+    - teclado
+    - mouse
+    - disco duro
+    - ssd
+    - memoria ram
+    - servidor
+    - router
+    - switch
+    - access point
+    - cable de red
+    - cableado estructurado
+    - software
+    - licencia
+    - insumos computacionales
+    - insumos informáticos
+    - mantención computacional
+    - soporte técnico
+    - publicidad
+    - publicidad radial
+    - difusión radial
+    - producción audiovisual
+  # Si el nombre o los productos contienen alguna de estas, se descarta.
+  palabras_excluidas:
+    - arriendo de vehículo
+    - alimentos
+    - colación
+    - medicamento
+  # Regiones (vacío = todo Chile). 1 Tarapacá, 2 Antofagasta, 3 Atacama,
+  # 4 Coquimbo, 5 Valparaíso, 6 O'Higgins, 7 Maule, 8 Biobío, 9 Araucanía,
+  # 10 Los Lagos, 11 Aysén, 12 Magallanes, 13 Metropolitana, 14 Los Ríos,
+  # 15 Arica y Parinacota, 16 Ñuble.
+  regiones: []
+  # No mostrar compras que cierran en menos de estas horas.
+  horas_minimas_para_cierre: 2
+  # Tope de consultas de detalle por ejecución (cuida la cuota de la API).
+  max_detalles: 120
+
+precios:
+  # Los precios de tiendas web en Chile vienen CON IVA. Se descuenta el
+  # IVA para obtener tu costo neto (lo recuperas como crédito fiscal).
+  precios_tienda_incluyen_iva: true
+  # Usar precio "oferta" (transferencia/efectivo) en vez del precio normal.
+  usar_precio_oferta: true
+  # Colchón sobre el costo por si el precio sube antes de comprar (%).
+  colchon_costo_pct: 3
+  # Cuántos resultados revisar por producto en la tienda.
+  resultados_por_busqueda: 5
+
+  # Servicios y productos propios que no se venden en tiendas web.
+  # Si el producto solicitado contiene alguna palabra, se usa este costo.
+  tarifas_propias:
+    - palabras: ["publicidad radial", "difusión radial", "spot radial", "frase radial", "cuña radial"]
+      descripcion: "Difusión radial de spot publicitario"
+      costo_neto: 15000
+      unidad: "spot"
+    - palabras: ["mantención computacional", "mantención de computadores", "mantenimiento preventivo"]
+      descripcion: "Mantención preventiva de equipo computacional"
+      costo_neto: 12000
+      unidad: "equipo"
+    - palabras: ["soporte técnico", "asistencia técnica"]
+      descripcion: "Servicio de soporte técnico en terreno"
+      costo_neto: 20000
+      unidad: "hora"
+    - palabras: ["producción audiovisual", "video institucional", "grabación de video"]
+      descripcion: "Producción audiovisual (grabación y edición)"
+      costo_neto: 250000
+      unidad: "servicio"
+
+margenes:
+  # "sobre_costo": precio = costo × (1 + margen). 20% sobre $1.000 = $1.200
+  # "sobre_venta": precio = costo ÷ (1 − margen). 20% sobre venta = $1.250
+  modo: "sobre_costo"
+  objetivo_pct: 20
+  # Bajo este margen, la oportunidad se marca "No conviene".
+  minimo_pct: 8
+  # Si el precio objetivo supera el presupuesto, bajar el margen hasta
+  # caber en el presupuesto (sin bajar del mínimo).
+  ajustar_a_presupuesto: true
+  iva_pct: 19
+
+flete:
+  # Costo de despacho NETO por compra según región del organismo.
+  # Se cobra como línea "Despacho" en la cotización.
+  origen_region: 4
+  por_region:
+    1: 18000
+    2: 16000
+    3: 10000
+    4: 5000
+    5: 9000
+    6: 12000
+    7: 13000
+    8: 14000
+    9: 16000
+    10: 18000
+    11: 28000
+    12: 30000
+    13: 9000
+    14: 17000
+    15: 20000
+    16: 14000
+  # Los servicios (tarifas propias) no llevan despacho.
+  cobrar_flete_en_servicios: false
+
+cotizacion:
+  validez_dias: 10
+  plazo_entrega_dias: 5
+  condiciones:
+    - "Precios en pesos chilenos. Valores netos más IVA."
+    - "Despacho a la dirección de entrega indicada por el organismo."
+    - "Garantía según fabricante."
+    - "Forma de pago según condiciones de Compra Ágil (30 días desde recepción conforme de la factura)."
+
+panel:
+  titulo: "Compras Ágiles — MFT"
+  # Dominio donde quedará publicado (debe coincidir con el DNS).
+  dominio: "compras.ontrends.cl"
