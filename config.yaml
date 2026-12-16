@@ -76,6 +76,10 @@ busqueda:
   # Tiempo máximo buscando (minutos). La API Compra Ágil está en Beta y a
   # veces responde lento: lo que no alcance se revisa en la siguiente pasada.
   minutos_max_busqueda: 12
+  # Días hacia atrás para revisar compras publicadas (si la API no permite
+  # buscar por palabra). Menos días = menos consultas a la API.
+  dias_publicacion: 3
+  max_paginas_barrido: 15
 
 precios:
   # Los precios de tiendas web en Chile vienen CON IVA. Se descuenta el
