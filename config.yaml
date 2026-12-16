@@ -73,6 +73,9 @@ busqueda:
   horas_minimas_para_cierre: 2
   # Tope de consultas de detalle por ejecución (cuida la cuota de la API).
   max_detalles: 120
+  # Tiempo máximo buscando (minutos). La API Compra Ágil está en Beta y a
+  # veces responde lento: lo que no alcance se revisa en la siguiente pasada.
+  minutos_max_busqueda: 12
 
 precios:
   # Los precios de tiendas web en Chile vienen CON IVA. Se descuenta el
