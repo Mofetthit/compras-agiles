@@ -26,7 +26,8 @@ class CuotaAgotada(Exception):
 
 
 class ClienteCompraAgil:
-    def __init__(self, ticket: str, base_url: str = BASE_URL, pausa_seg: float = 0.4):
+    def __init__(self, ticket: str, base_url: str = BASE_URL, pausa_seg: float = 0.4,
+                 timeout_seg: int = 30, intentos: int = 2):
         if not ticket:
             raise ValueError("Falta el ticket de la API (secreto MP_TICKET).")
         self.base_url = base_url.rstrip("/")
@@ -35,15 +36,18 @@ class ClienteCompraAgil:
         self.s.headers.update({"ticket": ticket, "Accept": "application/json",
                                "User-Agent": "MFT-ComprasAgiles/1.0"})
         self.llamadas = 0
+        self.timeout = timeout_seg
+        self.intentos = intentos
 
-    def _get(self, path: str, params: dict | None = None, intentos: int = 4) -> dict:
+    def _get(self, path: str, params: dict | None = None, intentos: int | None = None) -> dict:
+        intentos = intentos or self.intentos
         url = f"{self.base_url}{path}"
         espera = 2.0
         for intento in range(1, intentos + 1):
             time.sleep(self.pausa)
             self.llamadas += 1
             try:
-                r = self.s.get(url, params=params, timeout=40)
+                r = self.s.get(url, params=params, timeout=self.timeout)
             except requests.RequestException as e:
                 log.warning("Error de red (%s), intento %d/%d", e.__class__.__name__, intento, intentos)
                 time.sleep(espera); espera *= 2
@@ -67,12 +71,12 @@ class ClienteCompraAgil:
         raise RuntimeError(f"La API no respondió tras {intentos} intentos: {path}")
 
     def buscar(self, q: str, estado: str = "publicada", regiones: list[int] | None = None,
-               max_paginas: int = 4) -> list[dict]:
+               max_paginas: int = 3, tamano: int = 20) -> list[dict]:
         """Busca Compras Ágiles por palabra clave. Devuelve items del listado."""
         items: list[dict] = []
         for pagina in range(1, max_paginas + 1):
-            params = {"q": q, "estado": estado, "tamano_pagina": 50, "numero_pagina": pagina,
-                      "ordenar_por": "FechaPublicacion"}
+            # Consulta liviana: la API Beta responde 504 con páginas grandes u orden explícito.
+            params = {"q": q, "estado": estado, "tamano_pagina": tamano, "numero_pagina": pagina}
             if regiones:
                 params["region"] = ",".join(str(r) for r in regiones)
             payload = self._get("/v2/compra-agil", params)

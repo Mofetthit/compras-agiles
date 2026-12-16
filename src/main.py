@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import sys
+import time
 from datetime import datetime
 
 import yaml
@@ -51,7 +52,13 @@ def buscar_oportunidades(cliente, cfg: dict) -> tuple[list[dict], list[str]]:
     b = cfg["busqueda"]
     avisos: list[str] = []
     listado: dict[str, dict] = {}
+    inicio = time.monotonic()
+    limite = b.get("minutos_max_busqueda", 15) * 60
+    fallidas, sin_tiempo = [], []
     for palabra in b["palabras_clave"]:
+        if time.monotonic() - inicio > limite:
+            sin_tiempo.append(palabra)
+            continue
         try:
             for it in cliente.buscar(palabra, regiones=b.get("regiones") or None):
                 if it.get("codigo"):
@@ -59,6 +66,16 @@ def buscar_oportunidades(cliente, cfg: dict) -> tuple[list[dict], list[str]]:
         except CuotaAgotada as e:
             avisos.append(str(e))
             break
+        except PermissionError:
+            raise
+        except Exception as e:  # noqa: BLE001  (504/timeout de la API Beta: seguir con la siguiente)
+            log.warning("Búsqueda '%s' falló: %s", palabra, str(e)[:120])
+            fallidas.append(palabra)
+    if fallidas:
+        avisos.append(f"La API de Compra Ágil no respondió para {len(fallidas)} palabra(s): "
+                      f"{', '.join(fallidas)}. Se reintentará en la próxima ejecución.")
+    if sin_tiempo:
+        avisos.append(f"Se alcanzó el tiempo máximo de búsqueda; quedaron sin revisar: {', '.join(sin_tiempo)}.")
     log.info("Listado: %d compras ágiles publicadas que calzan con alguna palabra.", len(listado))
 
     ahora = ahora_chile()
@@ -74,6 +91,9 @@ def buscar_oportunidades(cliente, cfg: dict) -> tuple[list[dict], list[str]]:
     excluidas = b.get("palabras_excluidas") or []
     detalles = []
     for _, it in vigentes[: b.get("max_detalles", 120)]:
+        if time.monotonic() - inicio > limite * 2:
+            avisos.append("Se alcanzó el tiempo máximo leyendo detalles; algunas compras quedaron para la próxima ejecución.")
+            break
         try:
             det = cliente.detalle(it["codigo"]) or {}
         except CuotaAgotada as e:
