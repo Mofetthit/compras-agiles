@@ -37,6 +37,8 @@ class ClienteCompraAgil:
                                "User-Agent": "MFT-ComprasAgiles/1.0"})
         self.llamadas = 0
         self.timeout = timeout_seg
+        self.pausa_paginas = 1.5
+        self.parcial: str | None = None
         self.intentos = intentos
 
     def _get(self, path: str, params: dict | None = None, intentos: int | None = None) -> dict:
@@ -58,7 +60,16 @@ class ClienteCompraAgil:
                     raise RuntimeError(f"API respondió error: {data.get('errors')}")
                 return data.get("payload") or {}
             if r.status_code == 429:
-                raise CuotaAgotada("Cuota diaria del ticket agotada (HTTP 429).")
+                espera_api = r.headers.get("Retry-After", "") if hasattr(r, "headers") else ""
+                if espera_api.isdigit() and int(espera_api) <= 120 and intento < intentos:
+                    log.warning("API pidió esperar %ss (HTTP 429)", espera_api)
+                    time.sleep(int(espera_api) + 1)
+                    continue
+                if intento < intentos and not espera_api:
+                    time.sleep(20)  # puede ser límite por minuto: una pausa y un reintento
+                    continue
+                raise CuotaAgotada("La API de Compra Ágil limitó las consultas del ticket (HTTP 429). "
+                                   "Se usó lo que alcanzó a descargar.")
             if r.status_code in (401, 403):
                 raise PermissionError(f"Ticket rechazado por la API (HTTP {r.status_code}). Revisa el secreto MP_TICKET.")
             if r.status_code == 404:
@@ -90,9 +101,23 @@ class ClienteCompraAgil:
     def listar(self, params: dict, max_paginas: int = 20, intentos: int | None = None) -> list[dict]:
         """Listado genérico paginado (sin palabra clave)."""
         items: list[dict] = []
+        self.parcial = None
         for pagina in range(1, max_paginas + 1):
             p = {**params, "numero_pagina": pagina}
-            payload = self._get("/v2/compra-agil", p, intentos=intentos if pagina == 1 else None)
+            if pagina > 1:
+                time.sleep(self.pausa_paginas)
+            try:
+                payload = self._get("/v2/compra-agil", p, intentos=intentos if pagina == 1 else None)
+            except CuotaAgotada as e:
+                if not items:
+                    raise
+                self.parcial = str(e)
+                break
+            except Exception as e:  # noqa: BLE001
+                if not items:
+                    raise
+                self.parcial = f"Listado incompleto: la página {pagina} falló ({str(e)[:60]})."
+                break
             lote = payload.get("items") or []
             items.extend(lote)
             pag = payload.get("paginacion") or {}

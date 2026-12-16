@@ -63,30 +63,38 @@ def buscar_oportunidades(cliente, cfg: dict) -> tuple[list[dict], list[str]]:
         for it in cliente.buscar(palabras[0], regiones=regiones, max_paginas=1):
             listado.setdefault(it.get("codigo"), it)
         modo = "palabras"
-    except (CuotaAgotada, PermissionError):
+    except PermissionError:
         raise
+    except CuotaAgotada as e:
+        avisos.append(str(e))
+        return [], avisos
     except Exception as e:  # noqa: BLE001
         log.warning("Modo 'palabras' no disponible: %s", str(e)[:100])
     if modo is None:
         base = {"estado": "publicada", "tamano_pagina": 50}
         if regiones:
             base["region"] = ",".join(str(r) for r in regiones)
-        desde = ahora_chile() - timedelta(days=b.get("dias_publicacion", 5))
+        desde = ahora_chile() - timedelta(days=b.get("dias_publicacion", 3))
         alternativas = [
             ("publicadas_recientes", {**base, "publicado_desde": iso_chile(desde),
                                       "publicado_hasta": iso_chile(ahora_chile() + timedelta(hours=1))}),
-            ("cambios_recientes", {**base, "ttl_cambio_ms": b.get("dias_publicacion", 5) * 86_400_000}),
+            ("cambios_recientes", {**base, "ttl_cambio_ms": b.get("dias_publicacion", 3) * 86_400_000}),
             ("solo_publicadas", dict(base)),
         ]
         for nombre_modo, params in alternativas:
             try:
                 items = cliente.listar(params, max_paginas=b.get("max_paginas_barrido", 20), intentos=1)
-            except (CuotaAgotada, PermissionError):
+            except PermissionError:
                 raise
+            except CuotaAgotada as e:
+                avisos.append(str(e))
+                return [], avisos
             except Exception as e:  # noqa: BLE001
                 log.warning("Modo '%s' no disponible: %s", nombre_modo, str(e)[:100])
                 continue
             modo = nombre_modo
+            if getattr(cliente, "parcial", None):
+                avisos.append(cliente.parcial)
             # Sin búsqueda por texto en la API: se filtra por nombre aquí.
             for it in items:
                 if it.get("codigo") and coincidencias(it, palabras):
