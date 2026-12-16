@@ -42,6 +42,7 @@ jobs:
       - name: Buscar, cotizar y armar panel
         env:
           MP_TICKET: ${{ secrets.MP_TICKET }}
+          PANEL_GH_TOKEN: ${{ secrets.PANEL_GH_TOKEN }}
         run: |
           if [ -z "$MP_TICKET" ]; then
             echo "::warning::Falta el secreto MP_TICKET: se publica el panel con datos de ejemplo."
@@ -53,6 +54,7 @@ jobs:
       - name: Proteger el panel con clave
         env:
           PANEL_PASSWORD: ${{ secrets.PANEL_PASSWORD }}
+          PANEL_GH_TOKEN: ${{ secrets.PANEL_GH_TOKEN }}
         run: |
           if [ -z "$PANEL_PASSWORD" ]; then
             echo "::error::Falta el secreto PANEL_PASSWORD. No se publica nada sin clave."
@@ -70,7 +72,7 @@ jobs:
           touch publicar/.nojekyll
           printf 'User-agent: *\nDisallow: /\n' > publicar/robots.txt
           # Verificación: el HTML publicado no debe contener datos en claro.
-          if grep -q '"oportunidades"' publicar/index.html; then
+          if grep -q '"oportunidades"' publicar/index.html || { [ -n "$PANEL_GH_TOKEN" ] && grep -qF "$PANEL_GH_TOKEN" publicar/index.html; }; then
             echo "::error::El panel no quedó cifrado. Se cancela la publicación."; exit 1
           fi
 
