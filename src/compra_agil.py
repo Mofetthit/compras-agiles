@@ -87,6 +87,19 @@ class ClienteCompraAgil:
                 break
         return items
 
+    def listar(self, params: dict, max_paginas: int = 20, intentos: int | None = None) -> list[dict]:
+        """Listado genérico paginado (sin palabra clave)."""
+        items: list[dict] = []
+        for pagina in range(1, max_paginas + 1):
+            p = {**params, "numero_pagina": pagina}
+            payload = self._get("/v2/compra-agil", p, intentos=intentos if pagina == 1 else None)
+            lote = payload.get("items") or []
+            items.extend(lote)
+            pag = payload.get("paginacion") or {}
+            if not lote or pagina >= int(pag.get("total_paginas") or 1):
+                break
+        return items
+
     def detalle(self, codigo: str) -> dict:
         return self._get(f"/v2/compra-agil/{codigo}")
 
@@ -119,6 +132,11 @@ def parse_fecha(valor: str | None) -> datetime | None:
         except ValueError:
             continue
     return None
+
+
+def iso_chile(dt: datetime) -> str:
+    """Formato que espera la API: hora civil chilena con sufijo Z."""
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def ahora_chile() -> datetime:

@@ -13,14 +13,14 @@ import logging
 import os
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import yaml
 
 sys.path.insert(0, os.path.dirname(__file__))
 
 from compra_agil import (ClienteCompraAgil, CuotaAgotada, ahora_chile, coincidencias,  # noqa: E402
-                         contiene_palabra, ficha_url, parse_fecha, texto_busqueda)
+                         contiene_palabra, ficha_url, iso_chile, parse_fecha, texto_busqueda)
 from cotizador import Linea, calcular  # noqa: E402
 from panel import construir_panel  # noqa: E402
 from pdf_cotizacion import generar_pdf  # noqa: E402
@@ -53,14 +53,63 @@ def buscar_oportunidades(cliente, cfg: dict) -> tuple[list[dict], list[str]]:
     avisos: list[str] = []
     listado: dict[str, dict] = {}
     inicio = time.monotonic()
+    regiones = b.get("regiones") or None
+
+    # La API Compra Ágil (Beta) a veces responde 504 a ciertos tipos de consulta.
+    # Se prueban tres formas y se usa la primera que funcione.
+    modo = None
+    palabras = list(b["palabras_clave"])
+    try:
+        for it in cliente.buscar(palabras[0], regiones=regiones, max_paginas=1):
+            listado.setdefault(it.get("codigo"), it)
+        modo = "palabras"
+    except (CuotaAgotada, PermissionError):
+        raise
+    except Exception as e:  # noqa: BLE001
+        log.warning("Modo 'palabras' no disponible: %s", str(e)[:100])
+    if modo is None:
+        base = {"estado": "publicada", "tamano_pagina": 50}
+        if regiones:
+            base["region"] = ",".join(str(r) for r in regiones)
+        desde = ahora_chile() - timedelta(days=b.get("dias_publicacion", 5))
+        alternativas = [
+            ("publicadas_recientes", {**base, "publicado_desde": iso_chile(desde),
+                                      "publicado_hasta": iso_chile(ahora_chile() + timedelta(hours=1))}),
+            ("cambios_recientes", {**base, "ttl_cambio_ms": b.get("dias_publicacion", 5) * 86_400_000}),
+            ("solo_publicadas", dict(base)),
+        ]
+        for nombre_modo, params in alternativas:
+            try:
+                items = cliente.listar(params, max_paginas=b.get("max_paginas_barrido", 20), intentos=1)
+            except (CuotaAgotada, PermissionError):
+                raise
+            except Exception as e:  # noqa: BLE001
+                log.warning("Modo '%s' no disponible: %s", nombre_modo, str(e)[:100])
+                continue
+            modo = nombre_modo
+            # Sin búsqueda por texto en la API: se filtra por nombre aquí.
+            for it in items:
+                if it.get("codigo") and coincidencias(it, palabras):
+                    listado.setdefault(it["codigo"], it)
+            log.info("Modo '%s': %d publicadas revisadas, %d calzan por nombre.", modo, len(items), len(listado))
+            break
+    log.info("Modo de consulta usado: %s", modo or "ninguno")
+    if modo is None:
+        avisos.append("La API de Compra Ágil de ChileCompra no está respondiendo (errores 504). "
+                      "El sistema lo reintentará en la próxima ejecución automática.")
+        return [], avisos
+    if modo != "palabras":
+        palabras = []  # ya se filtró el barrido completo
+    else:
+        palabras = palabras[1:]
     limite = b.get("minutos_max_busqueda", 15) * 60
     fallidas, sin_tiempo = [], []
-    for palabra in b["palabras_clave"]:
+    for palabra in palabras:
         if time.monotonic() - inicio > limite:
             sin_tiempo.append(palabra)
             continue
         try:
-            for it in cliente.buscar(palabra, regiones=b.get("regiones") or None):
+            for it in cliente.buscar(palabra, regiones=regiones):
                 if it.get("codigo"):
                     listado.setdefault(it["codigo"], it)
         except CuotaAgotada as e:
