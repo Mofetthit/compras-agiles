@@ -1,0 +1,144 @@
+"""Cliente de la API Compra Ágil v2 de Mercado Público (ChileCompra).
+
+Base: https://api2.mercadopublico.cl  — autenticación con header `ticket`.
+Endpoints:
+  GET /v2/compra-agil             listado/búsqueda paginada
+  GET /v2/compra-agil/{codigo}    detalle con productos_solicitados
+"""
+from __future__ import annotations
+
+import logging
+import re
+import time
+import unicodedata
+from datetime import datetime, timedelta, timezone
+
+import requests
+
+log = logging.getLogger(__name__)
+
+BASE_URL = "https://api2.mercadopublico.cl"
+FICHA_URL = "https://buscador.mercadopublico.cl/ficha?code={codigo}"
+
+
+class CuotaAgotada(Exception):
+    """La API respondió 429: se acabó la cuota diaria del ticket."""
+
+
+class ClienteCompraAgil:
+    def __init__(self, ticket: str, base_url: str = BASE_URL, pausa_seg: float = 0.4):
+        if not ticket:
+            raise ValueError("Falta el ticket de la API (secreto MP_TICKET).")
+        self.base_url = base_url.rstrip("/")
+        self.pausa = pausa_seg
+        self.s = requests.Session()
+        self.s.headers.update({"ticket": ticket, "Accept": "application/json",
+                               "User-Agent": "MFT-ComprasAgiles/1.0"})
+        self.llamadas = 0
+
+    def _get(self, path: str, params: dict | None = None, intentos: int = 4) -> dict:
+        url = f"{self.base_url}{path}"
+        espera = 2.0
+        for intento in range(1, intentos + 1):
+            time.sleep(self.pausa)
+            self.llamadas += 1
+            try:
+                r = self.s.get(url, params=params, timeout=40)
+            except requests.RequestException as e:
+                log.warning("Error de red (%s), intento %d/%d", e.__class__.__name__, intento, intentos)
+                time.sleep(espera); espera *= 2
+                continue
+            if r.status_code == 200:
+                data = r.json()
+                if data.get("success") not in ("OK", True):
+                    raise RuntimeError(f"API respondió error: {data.get('errors')}")
+                return data.get("payload") or {}
+            if r.status_code == 429:
+                raise CuotaAgotada("Cuota diaria del ticket agotada (HTTP 429).")
+            if r.status_code in (401, 403):
+                raise PermissionError(f"Ticket rechazado por la API (HTTP {r.status_code}). Revisa el secreto MP_TICKET.")
+            if r.status_code == 404:
+                return {}
+            if r.status_code in (500, 502, 503, 504):
+                log.warning("API HTTP %s, reintento %d/%d", r.status_code, intento, intentos)
+                time.sleep(espera); espera *= 2
+                continue
+            raise RuntimeError(f"API HTTP {r.status_code}: {r.text[:200]}")
+        raise RuntimeError(f"La API no respondió tras {intentos} intentos: {path}")
+
+    def buscar(self, q: str, estado: str = "publicada", regiones: list[int] | None = None,
+               max_paginas: int = 4) -> list[dict]:
+        """Busca Compras Ágiles por palabra clave. Devuelve items del listado."""
+        items: list[dict] = []
+        for pagina in range(1, max_paginas + 1):
+            params = {"q": q, "estado": estado, "tamano_pagina": 50, "numero_pagina": pagina,
+                      "ordenar_por": "FechaPublicacion"}
+            if regiones:
+                params["region"] = ",".join(str(r) for r in regiones)
+            payload = self._get("/v2/compra-agil", params)
+            lote = payload.get("items") or []
+            items.extend(lote)
+            pag = payload.get("paginacion") or {}
+            if not lote or pagina >= int(pag.get("total_paginas") or 1):
+                break
+        return items
+
+    def detalle(self, codigo: str) -> dict:
+        return self._get(f"/v2/compra-agil/{codigo}")
+
+
+# ---------------------------------------------------------------------------
+# Utilidades de texto y fechas
+# ---------------------------------------------------------------------------
+
+def normalizar(texto: str) -> str:
+    texto = unicodedata.normalize("NFKD", texto or "")
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", texto.lower()).strip()
+
+
+def contiene_palabra(texto: str, palabra: str) -> bool:
+    """Coincidencia por palabra completa, sin tildes ('pc' no calza en 'opción')."""
+    patron = r"\b" + re.escape(normalizar(palabra)) + r"\b"
+    return re.search(patron, normalizar(texto)) is not None
+
+
+def parse_fecha(valor: str | None) -> datetime | None:
+    """La API usa hora civil chilena aunque traiga sufijo Z: se interpreta como hora Chile."""
+    if not valor:
+        return None
+    v = valor.strip().replace("Z", "")
+    v = re.sub(r"[+-]\d{2}:\d{2}$", "", v)
+    for fmt in ("%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(v, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def ahora_chile() -> datetime:
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("America/Santiago")).replace(tzinfo=None)
+    except Exception:  # pragma: no cover
+        return datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=3)
+
+
+def texto_busqueda(item: dict) -> str:
+    partes = [item.get("nombre", ""), item.get("descripcion", "")]
+    for p in item.get("productos_solicitados") or []:
+        partes += [p.get("nombre", ""), p.get("descripcion", "")]
+    return " ".join(x for x in partes if x)
+
+
+def coincidencias(item: dict, palabras: list[str]) -> list[str]:
+    t = texto_busqueda(item)
+    return [p for p in palabras if contiene_palabra(t, p)]
+
+
+def ficha_url(item: dict) -> str:
+    link = ((item.get("links") or {}).get("detalle") or "")
+    if link.startswith("http") and "buscador" in link:
+        return link
+    return FICHA_URL.format(codigo=item.get("codigo", ""))
