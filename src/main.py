@@ -248,7 +248,9 @@ def main() -> int:
 
     os.makedirs(args.salida, exist_ok=True)
     html = construir_panel(registros, cfg, avisos, demo=args.demo,
-                           llamadas_api=getattr(cliente, "llamadas", 0))
+                           llamadas_api=getattr(cliente, "llamadas", 0),
+                           repo=os.environ.get("GITHUB_REPOSITORY", ""),
+                           token=os.environ.get("PANEL_GH_TOKEN", "").strip())
     with open(os.path.join(args.salida, "index.html"), "w", encoding="utf-8") as f:
         f.write(html)
     if cfg["panel"].get("dominio"):

@@ -12,8 +12,12 @@ from compra_agil import ahora_chile
 
 
 def construir_panel(registros: list[dict], cfg: dict, avisos: list[str], demo: bool = False,
-                    llamadas_api: int = 0) -> str:
+                    llamadas_api: int = 0, repo: str = "", token: str = "") -> str:
     datos = {
+        "repo": repo,
+        # Llave con permiso solo para lanzar el workflow de este repositorio.
+        # Va dentro del panel cifrado: sin la clave del panel no se puede leer.
+        "gh_token": token,
         "generado": ahora_chile().strftime("%d-%m-%Y %H:%M"),
         "empresa": cfg["empresa"]["razon_social"],
         "margen_objetivo": cfg["margenes"].get("objetivo_pct"),
@@ -46,6 +50,12 @@ body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-seri
 header{background:var(--marca);color:#fff;padding:18px 24px}
 header h1{margin:0;font-size:20px;font-weight:650}
 header .meta{opacity:.85;font-size:12.5px;margin-top:3px}
+.hrow{display:flex;justify-content:space-between;align-items:center;gap:16px;max-width:1180px;margin:0 auto}
+.hbtn{text-align:right}
+.btn-buscar{background:#fff;color:var(--marca);border:0;border-radius:8px;padding:9px 16px;font-weight:650;font-size:14px;cursor:pointer}
+.btn-buscar:disabled{opacity:.6;cursor:default}
+.estado-busqueda{font-size:12px;opacity:.9;margin-top:5px;max-width:320px}
+@media (max-width:760px){.hrow{flex-direction:column;align-items:flex-start}.hbtn{text-align:left}}
 main{max-width:1180px;margin:0 auto;padding:18px 16px 60px}
 .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
 .kpi{background:var(--card);border:1px solid var(--borde);border-radius:10px;padding:12px 14px}
@@ -99,7 +109,8 @@ a{color:var(--marca)}
 </style>
 </head>
 <body>
-<header><h1>__TITULO__</h1><div class="meta" id="meta"></div></header>
+<header><div class="hrow"><div><h1>__TITULO__</h1><div class="meta" id="meta"></div></div>
+<div class="hbtn"><button id="buscar" class="btn-buscar">Buscar ahora</button><div id="estado-busqueda" class="estado-busqueda"></div></div></div></header>
 <main>
   <div id="avisos"></div>
   <section class="kpis" id="kpis"></section>
@@ -237,6 +248,54 @@ function render(){
 }
 ['q','region','orden'].forEach(id => document.getElementById(id).addEventListener('input', render));
 chips(); render();
+
+// ---- Botón "Buscar ahora" ----------------------------------------------
+(function(){
+  const btn = document.getElementById('buscar'), est = document.getElementById('estado-busqueda');
+  const WF = 'actualizar.yml';
+  const api = p => 'https://api.github.com/repos/' + D.repo + p;
+  const H = () => ({'Accept':'application/vnd.github+json','Authorization':'Bearer ' + D.gh_token,'X-GitHub-Api-Version':'2022-11-28'});
+  const say = t => est.textContent = t;
+  if(!D.repo){ btn.style.display='none'; return; }
+  if(!D.gh_token){
+    btn.onclick = () => { window.open('https://github.com/' + D.repo + '/actions/workflows/' + WF, '_blank', 'noopener');
+      say('En GitHub haz clic en "Run workflow" → "Run workflow". En ~15 min recarga esta página.'); };
+    return;
+  }
+  async function ultimaCorrida(){
+    const r = await fetch(api('/actions/workflows/' + WF + '/runs?per_page=1'), {headers:H()});
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    return ((await r.json()).workflow_runs || [])[0];
+  }
+  function seguir(desde){
+    let t0 = Date.now();
+    const tick = async () => {
+      try{
+        const run = await ultimaCorrida();
+        if(!run || new Date(run.created_at).getTime() < desde - 60000){ say('Iniciando búsqueda…'); }
+        else if(run.status !== 'completed'){
+          const min = Math.floor((Date.now()-new Date(run.created_at).getTime())/60000);
+          say('Buscando y cotizando… ' + min + ' min (suele tardar 10–15 min). Puedes cerrar esta página.');
+        } else if(run.conclusion === 'success'){
+          say('¡Listo! Publicando el panel actualizado…'); setTimeout(() => location.reload(), 60000); return;
+        } else { say('La búsqueda terminó con error (' + run.conclusion + '). Revisa GitHub → Actions.'); btn.disabled=false; return; }
+      }catch(e){ say('No se pudo consultar el avance (' + e.message + ').'); }
+      if(Date.now() - t0 < 45*60000) setTimeout(tick, 20000); else btn.disabled=false;
+    };
+    tick();
+  }
+  btn.onclick = async () => {
+    btn.disabled = true; say('Solicitando búsqueda…');
+    const desde = Date.now();
+    try{
+      const r = await fetch(api('/actions/workflows/' + WF + '/dispatches'), {method:'POST', headers:H(), body: JSON.stringify({ref:'main'})});
+      if(r.status === 204){ try{ sessionStorage.setItem('busqueda_desde', String(desde)); }catch(e){} setTimeout(() => seguir(desde), 5000); }
+      else { say('GitHub rechazó la solicitud (HTTP ' + r.status + '). Revisa la llave PANEL_GH_TOKEN.'); btn.disabled=false; }
+    }catch(e){ say('Error de conexión: ' + e.message); btn.disabled=false; }
+  };
+  // Si había una búsqueda en curso (página recargada), seguir mostrando el avance.
+  try{ const d = +sessionStorage.getItem('busqueda_desde'); if(d && Date.now()-d < 45*60000){ btn.disabled=true; seguir(d); } }catch(e){}
+})();
 </script>
 </body>
 </html>
