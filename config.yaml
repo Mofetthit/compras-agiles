@@ -167,3 +167,12 @@ panel:
   titulo: "Compras Ágiles — MFT"
   # Dominio donde quedará publicado (debe coincidir con el DNS).
   dominio: "compras.ontrends.cl"
+
+adjuntos:
+  # Descarga los adjuntos de cada Compra Ágil relevante y los resume con IA
+  # (Claude Haiku). Requiere el secreto ANTHROPIC_API_KEY. Costo aprox.
+  # US$0,003 por compra; cada compra se analiza una sola vez.
+  activo: true
+  max_analisis_por_ejecucion: 25
+  dias_cache: 30
+  carpeta_cache: "data/cache_adjuntos"
