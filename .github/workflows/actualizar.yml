@@ -36,7 +36,6 @@ jobs:
       - name: Instalar dependencias
         run: |
           pip install -r requirements.txt
-          python -m playwright install --with-deps chromium
           sudo apt-get install -y -qq antiword >/dev/null || true
 
       # Informes de adjuntos ya analizados (cada compra se analiza una sola vez).
@@ -47,6 +46,20 @@ jobs:
           key: adjuntos-${{ github.run_id }}
           restore-keys: adjuntos-
 
+      # Rama "datos": aquí el programa del PC de Mauricio deja los adjuntos descargados
+      # y este workflow publica la lista de compras pendientes (pendientes.json).
+      - name: Preparar rama de datos
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin datos >/dev/null 2>&1; then
+            git fetch --depth 1 origin datos
+            git worktree add datos FETCH_HEAD
+            (cd datos && git checkout -B datos)
+          else
+            git worktree add --orphan -b datos datos
+          fi
+
       - name: Verificar cálculos
         run: python -m pytest -q tests
 
@@ -55,6 +68,7 @@ jobs:
           MP_TICKET: ${{ secrets.MP_TICKET }}
           PANEL_GH_TOKEN: ${{ secrets.PANEL_GH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DATOS_DIR: ${{ github.workspace }}/datos
         run: |
           if [ -z "$MP_TICKET" ]; then
             echo "::warning::Falta el secreto MP_TICKET: se publica el panel con datos de ejemplo."
@@ -62,6 +76,21 @@ jobs:
           else
             python src/main.py --salida site
           fi
+
+      - name: Publicar pendientes para el programa del PC
+        if: always()
+        run: |
+          cd datos
+          [ -f pendientes.json ] || exit 0
+          git add pendientes.json
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Pendientes de adjuntos"
+          for i in 1 2 3; do
+            git pull -q --rebase origin datos 2>/dev/null || true
+            git push -q origin HEAD:datos && exit 0
+            sleep 5
+          done
+          echo "::warning::No se pudo publicar pendientes.json"
 
       - name: Guardar informes de adjuntos
         if: always()
